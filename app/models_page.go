@@ -41,6 +41,7 @@ type modelsState struct {
 	mdTab        int
 	mdFilter     int
 	mdShowHidden bool
+	checkingASR  bool // validating a custom speech folder
 	local        local.Services
 	models       *models.Manager
 	// apples are Apple's models under a.local (apple_link.go), appleSt

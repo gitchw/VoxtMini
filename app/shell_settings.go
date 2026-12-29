@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/hehehai/VoxtMini/internal/i18n"
 	"github.com/hehehai/VoxtMini/internal/icons"
+	"github.com/hehehai/VoxtMini/internal/omni"
 	"github.com/hehehai/VoxtMini/internal/settings"
 )
 
@@ -170,6 +171,9 @@ func (a *app) settingsChanged(old, new settings.Settings) {
 	}
 	if old.Overlay != new.Overlay {
 		a.overlayRestyle() // overlay.go
+	}
+	if old.Models.CustomASRDir != "" && old.Models.CustomASRDir != new.Models.CustomASRDir {
+		a.async(func() { a.unloadOmni(omni.ASRCustom) })
 	}
 	if old.Models.KeepLoaded != new.Models.KeepLoaded {
 		a.applyKeepLoaded(new.Models) // models_keep.go
