@@ -9,6 +9,38 @@ import (
 	"github.com/hehehai/VoxtMini/internal/uitext"
 )
 
+// Keep the saved path for Forget even when the files have disappeared.
+// Installed and the feature selectors read only the last successful check.
+func (a *app) readyCustomASR() string {
+	if dir := a.customReady.Load(); dir != nil {
+		return *dir
+	}
+	return ""
+}
+
+// Check at startup and when returning to the app, alongside the catalogue.
+func (a *app) refreshCustomASR() {
+	dir := a.prefs.Models.CustomASRDir
+	if dir == "" {
+		a.customReady.Store(nil)
+		return
+	}
+	a.async(func() {
+		valid := omni.ValidCustomASR(dir)
+		a.post(func() {
+			if a.prefs.Models.CustomASRDir != dir {
+				return
+			}
+			if valid {
+				a.customReady.Store(&dir)
+			} else {
+				a.customReady.Store(nil)
+			}
+			a.checkModels()
+		})
+	})
+}
+
 // customASRRow links a folder in place. It never enters the family's
 // downloads, claims or deletion flow.
 func (a *app) customASRRow() {

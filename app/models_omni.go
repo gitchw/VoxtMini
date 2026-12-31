@@ -77,6 +77,9 @@ func (a *app) omniLog(level, msg string) {
 func (a *app) openOmniASR(_ context.Context, id, dir string) (asr.Provider, error) {
 	// The user can move or replace the files between sessions.
 	if id == omni.ASRCustom && !omni.ValidCustomASR(dir) {
+		if ready := a.customReady.Load(); ready != nil && *ready == dir && a.customReady.CompareAndSwap(ready, nil) {
+			a.post(a.checkModels)
+		}
 		return nil, &asr.Error{Kind: asr.KindConfig, Provider: omni.Provider, Detail: "invalid local Qwen3-ASR folder"}
 	}
 	a.omniMu.Lock()

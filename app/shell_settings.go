@@ -172,8 +172,11 @@ func (a *app) settingsChanged(old, new settings.Settings) {
 	if old.Overlay != new.Overlay {
 		a.overlayRestyle() // overlay.go
 	}
-	if old.Models.CustomASRDir != "" && old.Models.CustomASRDir != new.Models.CustomASRDir {
-		a.async(func() { a.unloadOmni(omni.ASRCustom) })
+	if old.Models.CustomASRDir != new.Models.CustomASRDir {
+		a.refreshCustomASR()
+		if old.Models.CustomASRDir != "" {
+			a.async(func() { a.unloadOmni(omni.ASRCustom) })
+		}
 	}
 	if old.Models.KeepLoaded != new.Models.KeepLoaded {
 		a.applyKeepLoaded(new.Models) // models_keep.go

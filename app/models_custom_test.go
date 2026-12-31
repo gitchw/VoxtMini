@@ -17,11 +17,15 @@ import (
 
 func TestCustomASRFolder(t *testing.T) {
 	log := fakeOmni(t, omnitest.Opts{})
-	a, _, tt := newTestApp(t)
+	data := testDir(t)
+	a, _, tt := newTestAppIn(t, data)
 	tt.Resize(windowWidth, 3200)
 	a.navigate(modelsPath + "/local")
 	click(t, tt, "Advanced")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "本地 ASR")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	old := chooseFolder
 	chooseFolder = func(_ *app, _, _ string, then func(string)) { then(dir) }
 	t.Cleanup(func() { chooseFolder = old })
@@ -52,7 +56,11 @@ func TestCustomASRFolder(t *testing.T) {
 	if m, ok := a.featureModel(local.ASR, hotkey.Transcribe); !ok || m.Name != "Custom Qwen3-ASR" {
 		t.Fatalf("selection: %+v", m)
 	}
-	if _, m, err := a.local.ASR(t.Context(), models.ASRCustom); err != nil || m.ID != models.ASRCustom {
+	id, err := (mcpHost{a}).resolveModelID(local.ASR, models.ASRCustom, false)
+	if err != nil || id != models.ASRCustom {
+		t.Fatalf("explicit model: %q, %v", id, err)
+	}
+	if _, m, err := a.local.ASR(t.Context(), id); err != nil || m.ID != models.ASRCustom {
 		t.Fatalf("open: %+v, %v", m, err)
 	}
 	eventually(t, "custom server", func() bool {
@@ -62,17 +70,86 @@ func TestCustomASRFolder(t *testing.T) {
 	if launch.Binary != omni.ServerQwen3ASR || !slices.Contains(launch.Args, dir) {
 		t.Fatalf("launch: %+v", launch)
 	}
-	if err := os.Remove(filepath.Join(dir, "merges.txt")); err != nil {
+	config := filepath.Join(dir, "config.json")
+	if err := os.Rename(config, config+".away"); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := a.local.ASR(t.Context(), models.ASRCustom); err == nil {
 		t.Fatal("reopened an incomplete folder")
 	}
+	checkMissing := func() {
+		t.Helper()
+		list, err := (mcpHost{a}).ListModels(t.Context(), "speech")
+		if err != nil || len(list) != 0 || a.settings.Get().Models.CustomASRDir != dir {
+			t.Errorf("missing files: configured folder should remain without a ready model: %+v, %v", list, err)
+		}
+	}
+	checkMissing()
+	a.quit()
+	a.lib.close()
+	a, _, tt = newTestAppIn(t, data)
+	checkMissing()
+	if err := os.Rename(config+".away", config); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshCustomASR()
+	if m, ok := a.featureModel(local.ASR, hotkey.Transcribe); !ok || m.ID != models.ASRCustom {
+		t.Fatal("restored folder lost its explicit selection")
+	}
+	weights := filepath.Join(dir, "model.safetensors")
+	if err := os.Rename(weights, weights+".away"); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshCustomASR()
+	checkMissing()
+	if err := os.Rename(weights+".away", weights); err != nil {
+		t.Fatal(err)
+	}
+	tt.Resize(windowWidth, 3200)
+	a.navigate(modelsPath + "/local")
+	click(t, tt, "Advanced")
 	click(t, tt, "Forget folder")
 	if s := a.settings.Get(); s.Models.CustomASRDir != "" || s.Features.Transcribe.ASR != "" || len(a.installed(local.ASR)) != 0 {
 		t.Fatal("folder or selection retained")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "model.safetensors")); err != nil {
 		t.Fatal("forgetting the folder removed its files")
+	}
+}
+
+// speechList exposes only the installed models, without starting a server.
+type speechList struct {
+	local.NotInstalled
+	list []local.Model
+}
+
+func (s speechList) Installed(local.Kind) []local.Model { return s.list }
+
+func TestMCPAutomaticASR(t *testing.T) {
+	custom := local.Model{Kind: local.ASR, ID: models.ASRCustom, Manual: true}
+	remote := local.Model{Kind: local.ASR, ID: "remote:test", Remote: true}
+	for _, tc := range []struct {
+		list []local.Model
+		want string
+	}{
+		{nil, ""},
+		{[]local.Model{fakeASRModel}, fakeASRModel.ID},
+		{[]local.Model{custom, remote}, ""},
+		{[]local.Model{custom, fakeASRModel}, fakeASRModel.ID},
+	} {
+		h := mcpHost{&app{modelsState: modelsState{local: speechList{list: tc.list}}}}
+		id, err := h.resolveModelID(local.ASR, "", true)
+		if id != tc.want || (tc.want == "" && !errors.Is(err, local.ErrNotInstalled)) || (tc.want != "" && err != nil) {
+			t.Errorf("automatic: got %q, %v, want %q", id, err, tc.want)
+		}
+		items, err := h.ListModels(t.Context(), "speech")
+		if err != nil || len(items) != len(tc.list) {
+			t.Fatalf("list: %v, %v", items, err)
+		}
+		for _, item := range items {
+			if item.Default != (item.ID == tc.want) {
+				t.Errorf("default: %+v, want %q", item, tc.want)
+			}
+		}
 	}
 }
