@@ -190,6 +190,33 @@ func TestRetryNotice(t *testing.T) {
 	}
 }
 
+// TestIncompleteNotice: a text far too short for its speech is a warning
+// with Retry when the entry kept the recording, without when none did.
+func TestIncompleteNotice(t *testing.T) {
+	a, _, _ := retryApp(t, "x")
+	for _, kept := range []bool{true, false} {
+		a.notice = nil
+		snap(a, session.Snapshot{ID: "i1", State: session.Recording})
+		snap(a, session.Snapshot{ID: "i1", State: session.Done, Result: "嗯。", Inserted: true, Recording: kept,
+			Problem: &session.Problem{Code: session.ProblemASR, Err: &asr.Error{Kind: asr.KindIncomplete}, Degraded: true}})
+		want := sessionNotice{action: actionNone}
+		if kept {
+			want = sessionNotice{action: actionRetry, entry: "i1"}
+		}
+		if n := a.notice; n == nil || n.text != "Some speech may be missing." || !n.warn || n.action != want.action || n.entry != want.entry {
+			t.Errorf("kept %v: notice %+v", kept, n)
+		}
+	}
+	// Rewrite without an instruction ends failed: the same notice, no card.
+	a.notice = nil
+	snap(a, session.Snapshot{ID: "i2", Kind: store.KindRewrite, State: session.Recording})
+	snap(a, session.Snapshot{ID: "i2", Kind: store.KindRewrite, State: session.Failed, Recording: true,
+		Problem: &session.Problem{Code: session.ProblemASR, Err: &asr.Error{Kind: asr.KindIncomplete}, Degraded: true}})
+	if n := a.notice; n == nil || n.text != "Some speech may be missing." || n.action != actionRetry || n.entry != "i2" || a.answer.open {
+		t.Errorf("rewrite: notice %+v, card %v", n, a.answer.open)
+	}
+}
+
 // snapshotHistoryRetry saves History with a failed entry that kept its
 // recording (Retry on its row) above one that did not (Failed), and its
 // details; then the entry goes, so that the later snapshots are as before.
