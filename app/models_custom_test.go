@@ -15,6 +15,19 @@ import (
 	"github.com/hehehai/VoxtMini/internal/settings"
 )
 
+func writeCustomASR(t *testing.T, dir string) {
+	t.Helper()
+	for name, data := range map[string]string{
+		"config.json":           `{"model_type":"qwen3_asr","quantization":{"bits":4,"group_size":64},"thinker_config":{"audio_config":{"n_window":50},"text_config":{"hidden_size":1024}}}`,
+		"tokenizer_config.json": `{"added_tokens_decoder":{"1":{}}}`,
+		"model.safetensors":     "fixture", "merges.txt": "fixture", "vocab.json": "{}",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCustomASRFolder(t *testing.T) {
 	log := fakeOmni(t, omnitest.Opts{})
 	data := testDir(t)
@@ -33,15 +46,7 @@ func TestCustomASRFolder(t *testing.T) {
 	if a.settings.Get().Models.CustomASRDir != "" {
 		t.Fatal("saved an empty folder")
 	}
-	for name, data := range map[string]string{
-		"config.json":           `{"model_type":"qwen3_asr","quantization":{"bits":4,"group_size":64},"thinker_config":{"audio_config":{"n_window":50},"text_config":{"hidden_size":1024}}}`,
-		"tokenizer_config.json": `{"added_tokens_decoder":{"1":{}}}`,
-		"model.safetensors":     "fixture", "merges.txt": "fixture", "vocab.json": "{}",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	writeCustomASR(t, dir)
 	click(t, tt, "Choose folder")
 	if a.settings.Get().Models.CustomASRDir != dir || models.ASRCustom != omni.ASRCustom {
 		t.Fatal("folder was not linked to the custom model")
@@ -151,5 +156,73 @@ func TestMCPAutomaticASR(t *testing.T) {
 				t.Errorf("default: %+v, want %q", item, tc.want)
 			}
 		}
+	}
+}
+
+func TestCustomASRFolderChange(t *testing.T) {
+	a, _, tt := newTestApp(t)
+	first, second := t.TempDir(), t.TempDir()
+	writeCustomASR(t, first)
+	writeCustomASR(t, second)
+	a.importCustomASR(first)
+	if a.readyCustomASR() != first {
+		t.Fatal("first folder unavailable")
+	}
+	tt.Resize(windowWidth, 3200)
+	a.navigate(modelsPath + "/local")
+	click(t, tt, "Advanced")
+	if hasExact(tt, "Choose folder") || !hasExact(tt, "Forget folder") {
+		t.Fatal("a linked folder must be forgotten before choosing another")
+	}
+	a.importCustomASR(second)
+	if a.settings.Get().Models.CustomASRDir != first {
+		t.Fatal("picker replaced a linked folder")
+	}
+
+	// Hold the settings notification just as the window queue can.
+	var pending []func()
+	a.postQueue = func(fn func()) { pending = append(pending, fn) }
+	click(t, tt, "Forget folder")
+	a.postQueue = nil
+	if a.settings.Get().Models.CustomASRDir != "" || len(pending) == 0 {
+		t.Fatal("expected a saved removal with the notification pending")
+	}
+	if a.readyCustomASR() != "" || len(a.installed(local.ASR)) != 0 {
+		t.Error("forgotten folder still available before the settings notification")
+	}
+	for _, fn := range pending {
+		fn()
+	}
+
+	// Deliver validation callbacks out of order, including after removal.
+	check := func(dir string) func() {
+		t.Helper()
+		a.prefs.Models.CustomASRDir = dir
+		var reply func()
+		a.postQueue = func(fn func()) { reply = fn }
+		a.refreshCustomASR()
+		a.postQueue = nil
+		if reply == nil {
+			t.Fatal("missing validation callback")
+		}
+		return reply
+	}
+	check(first)()
+	lateFirst := check(first)
+	secondReady := check(second)
+	if a.readyCustomASR() != "" {
+		t.Error("previous folder available during validation of its replacement")
+	}
+	secondReady()
+	lateFirst()
+	if a.readyCustomASR() != second {
+		t.Fatal("late result replaced the second folder")
+	}
+	lateSecond := check(second)
+	a.prefs.Models.CustomASRDir = ""
+	a.refreshCustomASR()
+	lateSecond()
+	if a.readyCustomASR() != "" {
+		t.Fatal("late result revived a forgotten folder")
 	}
 }

@@ -21,8 +21,12 @@ func (a *app) readyCustomASR() string {
 // Check at startup and when returning to the app, alongside the catalogue.
 func (a *app) refreshCustomASR() {
 	dir := a.prefs.Models.CustomASRDir
-	if dir == "" {
+	// A check of the same folder can keep serving it. A replacement
+	// must never inherit the previous folder while validation runs.
+	if dir != a.readyCustomASR() {
 		a.customReady.Store(nil)
+	}
+	if dir == "" {
 		return
 	}
 	a.async(func() {
@@ -49,6 +53,8 @@ func (a *app) customASRRow() {
 	settingRowNoteTip("models-custom-asr", uitext.ModelName(models.ASRCustom), help, uitext.ShortPath(dir), func() {
 		if dir != "" {
 			uiButton(i18n.T("Forget folder")).Key("custom-asr-forget").OnClick(func() {
+				// Sessions can ask for a model before the saved settings event arrives.
+				a.customReady.Store(nil)
 				a.updateSettings(func(s *settings.Settings) {
 					s.Models.CustomASRDir = ""
 					for _, feature := range []string{hotkey.Transcribe, hotkey.Translate, hotkey.Rewrite} {
